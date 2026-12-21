@@ -35343,11 +35343,11 @@
       ]
     }
   ],
-  "zjuvw9zf": [
+  "_TZ3002_zjuvw9zf": [
     {
       "description": "Custom switch (https://github.com/romasku/tuya-zigbee-switch)",
       "modelNames": [
-        "TS0726-2-BS"
+        "TS0726"
       ],
       "options": {
         "endpointName": {
@@ -35360,7 +35360,7 @@
     },
     {
       "modelNames": [
-        "TS0726-2-BS"
+        "TS0726"
       ],
       "exposes": [
         "multiPressResetCount",
@@ -35396,7 +35396,7 @@
     },
     {
       "modelNames": [
-        "TS0726-2-BS"
+        "TS0726"
       ],
       "properties": [
         "status",
@@ -35433,7 +35433,7 @@
     },
     {
       "modelNames": [
-        "TS0726-2-BS"
+        "TS0726"
       ],
       "exposes": [
         "pressAction",
@@ -35578,7 +35578,7 @@
     },
     {
       "modelNames": [
-        "TS0726-2-BS"
+        "TS0726"
       ],
       "exposes": [
         "relayIndicatorMode",
@@ -49229,8 +49229,7 @@
         "Zemi-2-gang-ED"
       ],
       "exposes": [
-        "multiPressResetCount",
-        "networkIndicator"
+        "multiPressResetCount"
       ],
       "options": {
         "customAttributes": {
@@ -49240,22 +49239,12 @@
             "attributeId": 65282,
             "dataType": 32,
             "action": true
-          },
-          "networkIndicator": {
-            "type": "bool",
-            "clusterId": 0,
-            "attributeId": 65281,
-            "dataType": 16,
-            "action": true
           }
         },
         "multiPressResetCount": {
           "type": "number",
           "min": 0,
           "max": 255
-        },
-        "networkIndicator": {
-          "type": "toggle"
         }
       },
       "endpointId": 1

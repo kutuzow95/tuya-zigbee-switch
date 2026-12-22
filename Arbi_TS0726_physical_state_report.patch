@@ -1,0 +1,65 @@
+diff --git a/src/telink/hal/zigbee_zcl.c b/src/telink/hal/zigbee_zcl.c
+index 518d1f3..ef4671d 100644
+--- a/src/telink/hal/zigbee_zcl.c
++++ b/src/telink/hal/zigbee_zcl.c
+@@ -263,19 +263,25 @@ hal_zigbee_status_t
+ hal_zigbee_send_report_attr(uint8_t endpoint, uint16_t cluster_id,
+                             uint16_t attr_id, uint8_t zcl_type_id,
+                             const void *value, uint8_t value_len) {
+-    if (zb_isDeviceJoinedNwk()) {
+-        epInfo_t dstEpInfo;
+-        TL_SETSTRUCTCONTENT(dstEpInfo, 0);
+-
+-        dstEpInfo.profileId   = HA_PROFILE_ID;
+-        dstEpInfo.dstAddrMode = APS_DSTADDR_EP_NOTPRESETNT;
+-
+-        zclAttrInfo_t *pAttrEntry;
+-        pAttrEntry = zcl_findAttribute(endpoint, cluster_id, attr_id);
+-        zcl_sendReportCmd(endpoint, &dstEpInfo, TRUE, ZCL_FRAME_SERVER_CLIENT_DIR,
+-                          cluster_id, pAttrEntry->id, pAttrEntry->type,
+-                          pAttrEntry->data);
++    if (value == NULL || value_len == 0) {
++        return HAL_ZIGBEE_ERR_BAD_ARG;
+     }
++
++    if (!zb_isDeviceJoinedNwk()) {
++        return HAL_ZIGBEE_ERR_NOT_JOINED;
++    }
++
++    epInfo_t dstEpInfo;
++    TL_SETSTRUCTCONTENT(dstEpInfo, 0);
++
++    dstEpInfo.profileId   = HA_PROFILE_ID;
++    dstEpInfo.dstAddrMode = APS_DSTADDR_EP_NOTPRESETNT;
++
++    /* Use the supplied attribute data directly. An alias endpoint shares
++     * storage with the relay endpoint, so SDK lookup can resolve the wrong
++     * duplicate cluster entry or return NULL. */
++    zcl_sendReportCmd(endpoint, &dstEpInfo, TRUE, ZCL_FRAME_SERVER_CLIENT_DIR,
++                      cluster_id, attr_id, zcl_type_id, (u8 *)value);
+     return HAL_ZIGBEE_OK;
+ }
+ 
+diff --git a/src/zigbee/relay_cluster.c b/src/zigbee/relay_cluster.c
+index 2068f17..f3cefeb 100644
+--- a/src/zigbee/relay_cluster.c
++++ b/src/zigbee/relay_cluster.c
+@@ -253,10 +253,15 @@ void relay_cluster_on_relay_change(zigbee_relay_cluster *cluster,
+                                    uint8_t state) {
+     hal_zigbee_notify_attribute_changed(cluster->endpoint, ZCL_CLUSTER_ON_OFF,
+                                         ZCL_ATTR_ONOFF);
++
++    /* report_handler() is global and does not target the alias endpoint.
++     * Explicitly report the new value on the endpoint expected by native Z2M. */
+     if (cluster->alias_endpoint != 0) {
+-        hal_zigbee_notify_attribute_changed(cluster->alias_endpoint,
+-                                            ZCL_CLUSTER_ON_OFF,
+-                                            ZCL_ATTR_ONOFF);
++        hal_zigbee_send_report_attr(cluster->alias_endpoint,
++                                   ZCL_CLUSTER_ON_OFF, ZCL_ATTR_ONOFF,
++                                   ZCL_DATA_TYPE_BOOLEAN,
++                                   &cluster->relay->on,
++                                   sizeof(cluster->relay->on));
+     }
+     if (cluster->startup_mode == ZCL_START_UP_ONOFF_SET_ONOFF_TOGGLE ||
+         cluster->startup_mode == ZCL_START_UP_ONOFF_SET_ONOFF_TO_PREVIOUS) {

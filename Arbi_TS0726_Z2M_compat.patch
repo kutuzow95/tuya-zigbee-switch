@@ -195,4 +195,3 @@
 +        device.call_zigbee_cmd(1, ZCL_CLUSTER_ON_OFF, 0x00)  # Off
 +        assert device.get_gpio("C2") is False
 +        assert device.get_gpio("C3") is True
-

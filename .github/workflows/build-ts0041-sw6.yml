@@ -1,0 +1,66 @@
+name: Build TS0041 SW6 recovery
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y make gcc curl unzip bzip2
+          python3 -m pip install click==8.1.3
+
+      - uses: actions/cache@v4
+        with:
+          path: telink_tools
+          key: telink-tools-v3.7.2.0
+
+      - name: Install Telink tools
+        run: make -C src/telink tools/sdk tools/toolchain
+
+      - name: Build firmware
+        env:
+          CONFIG: "itb0omhv;TS0041-MOES;SB5u;IC0;LD7;BTB4;BD4d5000;M;"
+        run: |
+          set -euo pipefail
+
+          make -C src/telink clean
+
+          make -C src/telink build \
+            DEVICE_TYPE=end_device \
+            VERSION_STR=1.1.3-sw6fix1 \
+            FILE_VERSION=0x11033001 \
+            IMAGE_TYPE=0xB244 \
+            CONFIG_STR="$CONFIG"
+
+          mkdir -p dist
+
+          make -C src/telink ota \
+            DEVICE_TYPE=end_device \
+            VERSION_STR=1.1.3-sw6fix1 \
+            FILE_VERSION=0x11033001 \
+            IMAGE_TYPE=0xB244 \
+            CONFIG_STR="$CONFIG" \
+            OTA_MANUFACTURER_ID=0x1141 \
+            OTA_IMAGE_TYPE=0xB244 \
+            OTA_VERSION=0x11033001 \
+            OTA_FILE="$PWD/dist/ts0041-sw6fix1.zigbee"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TS0041-sw6fix1-OTA
+          path: dist/ts0041-sw6fix1.zigbee
+          if-no-files-found: error

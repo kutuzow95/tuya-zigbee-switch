@@ -3,16 +3,16 @@
 @@ -56,6 +56,9 @@
  zigbee_relay_cluster relay_clusters[4];
  uint8_t relay_clusters_cnt = 0;
-
+ 
 +/* Native Z2M endpoint compatibility for BSEED TS0726 2-gang. */
 +uint8_t relay_onoff_alias_enabled = 0;
 +
  zigbee_cover_switch_cluster cover_switch_clusters[3];
  uint8_t cover_switch_clusters_cnt = 0;
-
+ 
 @@ -104,6 +107,9 @@
             basic_cluster.manuName[0]);
-
+ 
      const char *zb_model = extract_next_entry(&cursor);
 +    relay_onoff_alias_enabled =
 +        (strcmp(zb_manufacturer, "_TZ3002_zjuvw9zf") == 0 &&
@@ -24,7 +24,7 @@
 +++ b/src/zigbee/relay_cluster.c
 @@ -37,11 +37,35 @@
  void sync_indicator_led(zigbee_relay_cluster *cluster);
-
+ 
  zigbee_relay_cluster *relay_cluster_by_endpoint[10];
 +static zigbee_relay_cluster *relay_cluster_alias_by_endpoint[10];
 +
@@ -48,7 +48,7 @@
 +    return relay_cluster_callback(cluster, command_id, cmd_payload,
 +                                  cmd_payload_len);
 +}
-
+ 
  void relay_cluster_callback_attr_write_trampoline(uint8_t endpoint,
                                                    uint16_t attribute_id) {
 -    relay_cluster_on_write_attr(relay_cluster_by_endpoint[endpoint],
@@ -58,7 +58,7 @@
 +        relay_cluster_on_write_attr(cluster, attribute_id);
 +    }
  }
-
+ 
  void update_relay_clusters() {
 @@ -50,6 +74,30 @@
              sync_indicator_led(relay_cluster_by_endpoint[i]);
@@ -89,9 +89,10 @@
 +    alias->is_server = 1;
 +    alias->cmd_callback = relay_cluster_alias_callback_trampoline;
  }
-
+ 
  void relay_cluster_add_to_endpoint(zigbee_relay_cluster *cluster,
 @@ -179,6 +227,11 @@
+ 
      hal_zigbee_notify_attribute_changed(cluster->endpoint, ZCL_CLUSTER_ON_OFF,
                                          ZCL_ATTR_ONOFF_INDICATOR_STATE);
 +    if (cluster->alias_endpoint != 0) {
@@ -100,7 +101,7 @@
 +                                            ZCL_ATTR_ONOFF_INDICATOR_STATE);
 +    }
  }
-
+ 
  void relay_cluster_on(zigbee_relay_cluster *cluster) {
 @@ -200,6 +253,11 @@
                                     uint8_t state) {
@@ -125,7 +126,7 @@
      uint8_t              indicator_led_mode;
      hal_zigbee_attribute attr_infos[4];
 @@ -20,6 +21,12 @@
-
+ 
  void relay_cluster_add_to_endpoint(zigbee_relay_cluster *cluster,
                                     hal_zigbee_endpoint *endpoint);
 +
@@ -134,7 +135,7 @@
 +                                         hal_zigbee_endpoint *endpoint);
 +
 +extern uint8_t relay_onoff_alias_enabled;
-
+ 
  void relay_cluster_on(zigbee_relay_cluster *cluster);
  void relay_cluster_off(zigbee_relay_cluster *cluster);
 --- a/src/zigbee/switch_cluster.c
@@ -142,7 +143,7 @@
 @@ -126,6 +126,17 @@
      endpoint->clusters[endpoint->cluster_count].is_server       = 1;
      endpoint->cluster_count++;
-
+ 
 +    /*
 +     * Some native Zigbee2MQTT definitions address the relay on endpoints 1/2
 +     * rather than the dedicated relay endpoints 3/4. Expose a server-side
@@ -194,3 +195,4 @@
 +        device.call_zigbee_cmd(1, ZCL_CLUSTER_ON_OFF, 0x00)  # Off
 +        assert device.get_gpio("C2") is False
 +        assert device.get_gpio("C3") is True
+

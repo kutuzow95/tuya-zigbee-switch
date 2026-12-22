@@ -133,7 +133,36 @@ void parse_config() {
             hal_gpio_pin_t pin = hal_gpio_parse_pin(entry + 2);
             battery.pin = pin;
             battery_init(&battery);
-        } else if (entry[0] == 'B') {
+       } else if (entry[0] == 'B') {
+    hal_gpio_pin_t pin = hal_gpio_parse_pin(entry + 1);
+    hal_gpio_pull_t pull = hal_gpio_parse_pull(entry + 3);
+    hal_gpio_init(pin, 1, pull);
+
+    uint16_t reset_duration_ms = 2000;
+    const size_t entry_len = strlen(entry);
+
+    if (entry_len > 4 && entry_len <= 9) {
+        const char *duration = entry + 4;
+        const char *end = duration;
+
+        while (*end >= '0' && *end <= '9')
+            end++;
+
+        if (*end == '\0') {
+            const uint32_t parsed = parse_int(duration);
+
+            if (parsed > 0 && parsed <= UINT16_MAX)
+                reset_duration_ms = (uint16_t)parsed;
+        }
+    }
+
+    buttons[buttons_cnt].pin = pin;
+    buttons[buttons_cnt].pressed_when_high = (entry[3] == 'd');
+    buttons[buttons_cnt].long_press_duration_ms = reset_duration_ms;
+    buttons[buttons_cnt].multi_press_duration_ms = 800;
+    buttons[buttons_cnt].debounce_delay_ms = debounce_ms;
+    buttons[buttons_cnt].on_long_press = on_reset_clicked;
+    buttons_cnt++;
             hal_gpio_pin_t  pin  = hal_gpio_parse_pin(entry + 1);
             hal_gpio_pull_t pull = hal_gpio_parse_pull(entry + 3);
             hal_gpio_init(pin, 1, pull);

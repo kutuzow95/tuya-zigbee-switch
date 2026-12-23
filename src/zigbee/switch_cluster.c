@@ -11,6 +11,11 @@
 #include "relay_cluster.h"
 #include "zigbee_commands.h"
 
+#ifdef TS0041_NATIVE
+#include "device_config/config_parser.h"
+#include "hal/timer.h"
+#endif
+
 const uint8_t  multistate_out_of_service = 0;
 const uint8_t  multistate_flags          = 0;
 const uint16_t multistate_num_of_states  = 3;
@@ -73,6 +78,149 @@ static void switch_cluster_flash_indicator(zigbee_switch_cluster *cluster) {
     }
 }
 
+#ifdef TS0041_NATIVE
+// Dedicated single-key scene switch. Do not send standard On/Off commands.
+// Window starts at the debounced first release; a second press within
+// the window suppresses the pending single event.
+extern bool ts0041_native_active;
+#define TS0041_DOUBLE_WINDOW_MS 350
+#define TS0041_HOLD_MS 800
+#define TS0041_BATTERY_REPORT_MS (6UL * 60UL * 60UL * 1000UL)
+
+static hal_task_t native_click_task;
+static bool native_pending_click;
+static bool native_press_seen;
+static bool native_long_sent;
+static bool native_battery_sent;
+static uint32_t native_battery_sent_at;
+static uint8_t native_onoff_state;
+static hal_zigbee_attribute native_onoff_attr[1];
+
+static void native_report_battery(uint8_t endpoint) {
+    const uint32_t now = hal_millis();
+    if (native_battery_sent &&
+        now - native_battery_sent_at < TS0041_BATTERY_REPORT_MS)
+        return;
+
+    battery_status_t status = battery_get_status(&battery);
+    const uint8_t charge = status.charge > 200 ? 200 : (uint8_t)status.charge;
+    const uint8_t voltage = (uint8_t)(status.voltage_mv / 100);
+    // Global Report Attributes: batteryPercentageRemaining, batteryVoltage.
+    const uint8_t payload[] = {0x21, 0x00, 0x20, charge,
+                               0x20, 0x00, 0x20, voltage};
+    const hal_zigbee_cmd cmd = {
+        .endpoint = endpoint,
+        .profile_id = ZCL_HA_PROFILE,
+        .cluster_id = ZCL_CLUSTER_POWER_CFG,
+        .command_id = 0x0A,
+        .cluster_specific = 0,
+        .direction = HAL_ZIGBEE_DIR_SERVER_TO_CLIENT,
+        .disable_default_rsp = 1,
+        .manufacturer_code = 0,
+        .payload = payload,
+        .payload_len = sizeof(payload),
+    };
+    if (hal_zigbee_send_cmd_to_coordinator(&cmd) == HAL_ZIGBEE_OK) {
+        native_battery_sent = true;
+        native_battery_sent_at = now;
+    }
+}
+
+static void native_scene_send(zigbee_switch_cluster *cluster, uint8_t action) {
+    if (hal_zigbee_get_network_status() != HAL_ZIGBEE_NETWORK_JOINED)
+        return;
+
+    const hal_zigbee_cmd cmd = {
+        .endpoint = cluster->endpoint,
+        .profile_id = ZCL_HA_PROFILE,
+        .cluster_id = ZCL_CLUSTER_ON_OFF,
+        .command_id = 0xFD,
+        .cluster_specific = 1,
+        .direction = HAL_ZIGBEE_DIR_CLIENT_TO_SERVER,
+        .disable_default_rsp = 1,
+        .manufacturer_code = 0,
+        .payload = &action,
+        .payload_len = 1,
+    };
+    hal_zigbee_send_cmd_to_coordinator(&cmd);
+    native_report_battery(cluster->endpoint);
+}
+
+static void native_single_timeout(void *arg) {
+    if (!native_pending_click)
+        return;
+    native_pending_click = false;
+    native_scene_send((zigbee_switch_cluster *)arg, 0);
+}
+
+static void native_on_press(void *arg) {
+    zigbee_switch_cluster *cluster = (zigbee_switch_cluster *)arg;
+    native_press_seen = true;
+    native_long_sent = false;
+    if (native_pending_click)
+        hal_tasks_unschedule(&native_click_task);
+    switch_cluster_flash_indicator(cluster);
+}
+
+static void native_on_release(void *arg) {
+    zigbee_switch_cluster *cluster = (zigbee_switch_cluster *)arg;
+    if (!native_press_seen)
+        return; // ignored startup-held button
+    native_press_seen = false;
+    if (native_long_sent)
+        return;
+    if (native_pending_click) {
+        native_pending_click = false;
+        native_scene_send(cluster, 1);
+    } else {
+        native_pending_click = true;
+        hal_tasks_schedule(&native_click_task, TS0041_DOUBLE_WINDOW_MS);
+    }
+}
+
+static void native_on_hold(void *arg) {
+    if (!native_press_seen || native_long_sent)
+        return;
+    native_long_sent = true;
+    native_pending_click = false;
+    hal_tasks_unschedule(&native_click_task);
+    native_scene_send((zigbee_switch_cluster *)arg, 2);
+}
+
+static hal_zigbee_cmd_result_t native_ignore_onoff(uint8_t endpoint,
+        uint16_t cluster_id, uint8_t command_id, void *payload, uint16_t len) {
+    (void)endpoint; (void)cluster_id; (void)command_id; (void)payload; (void)len;
+    return HAL_ZIGBEE_CMD_SKIPPED;
+}
+
+static void native_add_to_endpoint(zigbee_switch_cluster *cluster,
+                                    hal_zigbee_endpoint *endpoint) {
+    // All GPIOs and reset handling still come from the proven parser.
+    cluster->button->long_press_duration_ms = TS0041_HOLD_MS;
+    cluster->button->on_press = native_on_press;
+    cluster->button->on_release = native_on_release;
+    cluster->button->on_long_press = native_on_hold;
+    // SW6 is verified and active in this exact configuration.
+    // The main button must never factory-reset in native mode.
+    cluster->button->on_multi_press = NULL;
+    cluster->button->callback_param = cluster;
+    native_click_task.handler = native_single_timeout;
+    native_click_task.arg = cluster;
+    hal_tasks_init(&native_click_task);
+
+    // Stock TS0041 advertises genOnOff as an input cluster even though its
+    // proprietary scene action is sent to the coordinator.
+    SETUP_ATTR_FOR_TABLE(native_onoff_attr, 0, ZCL_ATTR_ONOFF,
+                        ZCL_DATA_TYPE_BOOLEAN, ATTR_READONLY, native_onoff_state);
+    hal_zigbee_cluster *zcl = &endpoint->clusters[endpoint->cluster_count++];
+    zcl->cluster_id = ZCL_CLUSTER_ON_OFF;
+    zcl->is_server = 1;
+    zcl->attribute_count = 1;
+    zcl->attributes = native_onoff_attr;
+    zcl->cmd_callback = native_ignore_onoff;
+}
+#endif
+
 void switch_cluster_store_attrs_to_nv(zigbee_switch_cluster *cluster);
 void switch_cluster_load_attrs_from_nv(zigbee_switch_cluster *cluster);
 void switch_cluster_on_write_attr(zigbee_switch_cluster *cluster,
@@ -90,6 +238,12 @@ void switch_cluster_add_to_endpoint(zigbee_switch_cluster *cluster,
                                     hal_zigbee_endpoint *endpoint) {
     switch_cluster_by_endpoint[endpoint->endpoint] = cluster;
     cluster->endpoint = endpoint->endpoint;
+#ifdef TS0041_NATIVE
+    if (ts0041_native_active) {
+        native_add_to_endpoint(cluster, endpoint);
+        return;
+    }
+#endif
     switch_cluster_load_attrs_from_nv(cluster);
 
     cluster->button->on_press =
